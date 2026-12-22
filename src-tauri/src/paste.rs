@@ -2,7 +2,6 @@ use enigo::{
     Direction::{Click, Press, Release},
     Enigo, Key, Keyboard, Settings,
 };
-use std::time::Duration;
 use thiserror::Error;
 
 use crate::clipboard::strip_html_tags;
@@ -54,13 +53,12 @@ pub fn build_paste_text_only(payload: &DecryptedClipPayload) -> Option<String> {
     }
 }
 
+/// Sends the paste shortcut to whichever app has focus. Call on the main thread, after the
+/// previous app has regained focus.
 pub fn simulate_paste_keystroke() -> Result<PasteOutcome, PasteError> {
     if !can_simulate_paste() {
         return Ok(PasteOutcome::CopiedFallback);
     }
-
-    // Brief pause so the OS finishes restoring focus to the previous active window.
-    std::thread::sleep(Duration::from_millis(65));
 
     let Ok(mut enigo) = Enigo::new(&Settings::default()) else {
         return Ok(PasteOutcome::CopiedFallback);

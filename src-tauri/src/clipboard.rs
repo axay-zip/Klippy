@@ -118,11 +118,12 @@ pub fn strip_html_tags(html: &str) -> String {
         }
     }
     out.replace("&nbsp;", " ")
-        .replace("&amp;", "&")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
+        // Must come last, or "&amp;lt;" would be decoded twice.
+        .replace("&amp;", "&")
 }
 
 struct CapturedClip {
@@ -771,6 +772,13 @@ mod tests {
         let preview = sanitize_preview(&long, 280);
         assert!(preview.chars().count() <= 281);
         assert!(preview.ends_with('…'));
+    }
+
+    #[test]
+    fn strip_html_decodes_each_entity_only_once() {
+        assert_eq!(strip_html_tags("a &lt; b &amp;&amp; c").trim(), "a < b && c");
+        // Source text is the literal "&lt;b&gt;", which HTML escapes as below.
+        assert_eq!(strip_html_tags("&amp;lt;b&amp;gt;"), "&lt;b&gt;");
     }
 
     #[test]
