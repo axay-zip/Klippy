@@ -14,7 +14,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_autostart::MacosLauncher;
 
 use clipboard::{start_watcher, write_payload_to_clipboard, SelfPasteGuard};
-use commands::{register_global_shortcut, show_overlay_window, AppState, OpenMode};
+use commands::{hide_overlay_window, register_global_shortcut, show_overlay_window, AppState, OpenMode};
 use config::AppConfig;
 use crypto::CryptoService;
 use db::ClipDb;
@@ -163,6 +163,10 @@ pub fn run() {
         ))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
+            // Menu bar app: no Dock icon.
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
             let app_handle = app.handle().clone();
             let data_dir = std::env::var_os("KLIPPY_DATA_DIR")
                 .filter(|v| !v.is_empty())
@@ -258,7 +262,7 @@ pub fn run() {
                         let app = tray.app_handle();
                         if let Some(window) = app.get_webview_window("main") {
                             if window.is_visible().unwrap_or(false) {
-                                let _ = window.hide();
+                                hide_overlay_window(app);
                                 return;
                             }
                         }
@@ -273,11 +277,11 @@ pub fn run() {
             tray_builder.build(app)?;
 
             if let Some(main_win) = app.get_webview_window("main") {
-                let win_clone = main_win.clone();
+                let close_app = app_handle.clone();
                 main_win.on_window_event(move |event| {
                     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                         api.prevent_close();
-                        let _ = win_clone.hide();
+                        hide_overlay_window(&close_app);
                     }
                 });
             }

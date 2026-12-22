@@ -2,6 +2,7 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use parking_lot::Mutex;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
@@ -14,6 +15,7 @@ use crate::paste::{can_simulate_paste, simulate_paste_keystroke, PasteOutcome};
 use crate::search::filter_and_rank;
 
 const MAX_PREVIEW_DETAIL_BYTES: usize = 64 * 1024;
+const FOCUS_RESTORE_DELAY: Duration = Duration::from_millis(120);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -89,10 +91,23 @@ pub fn normalize_shortcut_for_tauri(input: &str) -> String {
         .join("+")
 }
 
+/// Hides the overlay and hands keyboard focus back to the previously active app.
+pub fn hide_overlay_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+    // Hiding only the window leaves Klippy as the active app on macOS, so a simulated
+    // Cmd+V would be sent to Klippy itself.
+    #[cfg(target_os = "macos")]
+    let _ = app.hide();
+}
+
 pub fn show_overlay_window(app: &AppHandle, mode: OpenMode, open_settings: bool) {
     if let Some(state) = app.try_state::<AppState>() {
         *state.open_mode.lock() = mode;
     }
+    #[cfg(target_os = "macos")]
+    let _ = app.show();
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.center();
         let _ = window.show();
@@ -122,7 +137,7 @@ pub fn register_global_shortcut(app: &AppHandle, raw_shortcut: &str) -> Result<(
         if event.state == ShortcutState::Pressed {
             if let Some(window) = app_handle.get_webview_window("main") {
                 if window.is_visible().unwrap_or(false) {
-                    let _ = window.hide();
+                    hide_overlay_window(app_handle);
                     return;
                 }
             }
@@ -215,7 +230,7 @@ pub fn get_clip_detail(id: i64, state: State<'_, AppState>) -> Result<ClipDetail
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn select_clip(
     id: i64,
     simulate_paste: bool,
@@ -225,13 +240,21 @@ pub fn select_clip(
 ) -> Result<SelectClipResult, String> {
     let payload = state.db.get_payload(id).map_err(|e| e.to_string())?;
     write_payload_to_clipboard(&payload, plain_only, &state.guard)?;
-
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.hide();
-    }
+    hide_overlay_window(&app);
 
     if simulate_paste {
-        let outcome = simulate_paste_keystroke().map_err(|e| e.to_string())?;
+        // Wait here, off the main thread, so the event loop can finish handing focus back.
+        std::thread::sleep(FOCUS_RESTORE_DELAY);
+        // macOS only allows the keyboard-layout lookup behind key injection on the main thread.
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.run_on_main_thread(move || {
+            let _ = tx.send(simulate_paste_keystroke());
+        })
+        .map_err(|e| e.to_string())?;
+        let outcome = rx
+            .recv()
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
         let label = match outcome {
             PasteOutcome::Pasted => "pasted",
             PasteOutcome::CopiedFallback => "copied_fallback",
@@ -335,9 +358,7 @@ pub fn update_config(
 
 #[tauri::command]
 pub fn hide_window(app: AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.hide();
-    }
+    hide_overlay_window(&app);
 }
 
 #[cfg(test)]

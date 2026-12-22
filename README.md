@@ -58,6 +58,13 @@ Klippy preserves your default OS copy/paste bindings (`Ctrl+V` / `Cmd+V` / `Win+
    cd src-tauri && cargo clippy --all-targets -- -D warnings && cargo test
    ```
 
+6. **Run the live clipboard tests (optional):** these check capture and write-back of text, HTML, images, and files against the real OS clipboard, so they need a desktop session and **overwrite whatever you have copied**.
+   ```bash
+   cd src-tauri && cargo test --test live_clipboard -- --ignored --test-threads=1
+   ```
+
+> **macOS, building from source:** after each rebuild, macOS may ask again for keychain access (Klippy finishes starting only once you answer) and for Accessibility permission, because an unsigned build counts as a new app.
+
 ---
 
 ## Configuration & Environment Variables
